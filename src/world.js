@@ -7,16 +7,14 @@ import { buzz, clink, toggleSound } from './sound.js';
 const { clamp, lerp, smoothstep } = THREE.MathUtils;
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-// Colour of the page around each stop, text colour of the header, strength of the lights.
+// For each section: its background (also set in style.css), the colour of the header text, the strength of the lights.
 const LOOK = {
   hero: ['#ee4328', '#2a0f14', 1], door: ['#fff0da', '#2a0f14', 1],
   breach: ['#0d0e15', '#e9ebf5', .5], odilon: ['#f4b52e', '#221a2c', 1],
   hermetic: ['#0b4648', '#e4f6ee', .8], deadbyheart: ['#bba9ec', '#1d1430', 1],
+  code: ['#fff0da', '#2a0f14', 1],
   end: ['#ee4328', '#2a0f14', 1],
 };
-const GAP = 6;
-const HOME = { master: 0, breach: GAP, odilon: 2 * GAP, hermetic: 3 * GAP, deadbyheart: 4 * GAP };
-
 const image = (src) => new Promise((ok, ko) => {
   const i = new Image(); i.onload = () => ok(i); i.onerror = ko; i.src = src;
 });
@@ -38,6 +36,8 @@ export async function start(data) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.12;
   renderer.shadowMap.enabled = true;
+  renderer.autoClear = false;
+  renderer.setScissorTest(true);
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
   const scene = new THREE.Scene();
@@ -135,7 +135,6 @@ export async function start(data) {
   });
   for (const [id, spec] of Object.entries(specs)) {
     const cab = buildCabinet(spec);
-    cab.position.x = HOME[id];
     const blob = new THREE.Mesh(new THREE.PlaneGeometry(cab.userData.W * 1.5, 1.35).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, toneMapped: false }));
     blob.position.y = .003;
     cab.add(blob);
@@ -208,7 +207,7 @@ export async function start(data) {
 
   const slotAt = new THREE.Vector3(.09, .554, .345);
   const trayAt = new THREE.Vector3(.09, .3, .34);
-  const restWide = new THREE.Vector3(-1.12, 1.24, .5); const restTall = new THREE.Vector3(-.95, .8, .6); const restDoor = new THREE.Vector3(-.22, .66, .55);
+  const restWide = new THREE.Vector3(-1.12, 1.24, .5); const restTall = new THREE.Vector3(-1.3, .8, .5); const restDoor = new THREE.Vector3(-.22, .66, .55);
   const rest = new THREE.Vector3(); const from = new THREE.Vector3();
   const pointer = new THREE.Vector2(); const pointerSoft = new THREE.Vector2();
   let toss = -1; let tossed = 0; let shake = 0; let marks = 0;
@@ -221,9 +220,8 @@ export async function start(data) {
   }
   const refusal = () => { said.textContent = data.refusals[tossed++ % data.refusals.length]; };
 
-  function moveCoin(t, dt, near) {
-    coin.visible = near;
-    if (!near) return;
+  function moveCoin(t, dt) {
+    coin.visible = true;
     if (toss < 0) {
       const f = calm ? 0 : t;
       coin.position.lerp(from.set(rest.x + pointerSoft.x * .05, rest.y + Math.sin(f * 1.5) * .025 + pointerSoft.y * .03, rest.z), 1 - Math.exp(-dt * 6));
@@ -266,9 +264,12 @@ export async function start(data) {
   // The canvas lets clicks through, so clicks on the machine or the coin are picked here.
   const ray = new THREE.Raycaster(); const ndc = new THREE.Vector2();
   const pick = (e) => {
-    if (e.target.closest('a,button,p,h2,dl,li,.card,.code,footer') || cur.h < 1) return null;
-    ndc.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2); ray.setFromCamera(ndc, cam);
-    if (cabs.master.visible && ray.intersectObjects([coin, cabs.master], true).length) return 'coin';
+    if (e.target.closest('a,button,p,h2,dl,li,.card,.code,footer') ) return null;
+    const zone = zones.find((z) => z.view && e.clientY >= z.a && e.clientY < z.b);
+    if (!zone || zone.view.h < 1) return null;
+    dress(zone);
+    ndc.set(e.clientX / vw * 2 - 1, 1 - e.clientY / vh * 2); ray.setFromCamera(ndc, cam);
+    if (zone.kind === 'master' && ray.intersectObjects([coin, cabs.master], true).length) return 'coin';
     return data.games.find((g) => cabs[g.id].visible && ray.intersectObject(cabs[g.id].userData.body, true).length) ?? null;
   };
   addEventListener('click', (e) => {
@@ -281,117 +282,125 @@ export async function start(data) {
     root.style.cursor = pick(e) ? 'pointer' : '';
   }, { passive: true });
 
-  // ---- camera stops, tied to the sections of the page ----
-  let stops = []; let vw = 1; let vh = 1; let tall = false; let codeTop = 0; let codeEnd = 0;
-  // On a phone the machine stands in the space left between the title and the text.
-  const between = (over, under) => {
-    const o = document.querySelector(over).getBoundingClientRect(); const u = document.querySelector(under).getBoundingClientRect();
-    const a = o.bottom - o.height * .06 + scrollY; const b = u.top - 8 + scrollY;
-    return { h: 2.16 * vh / Math.max(160, b - a), sy: .5 - (a + b) / 2 / vh };
-  };
-  const POSE = {
-    //  target y, visible height, azimuth, elevation, shift of the subject on screen
-    hero: () => (tall ? { y: .98, az: -.5, el: .1, sx: .15, ...between('.hero h1', '.hero .copy') } : { y: .97, h: 2.3, az: -.52, el: .07, sx: .235, sy: -.015 }),
-    door: () => (tall ? { y: .46, h: 1.62, az: -.2, el: .1, sx: .06, sy: .29 } : { y: .5, h: 1.12, az: -.12, el: .1, sx: .3, sy: 0 }),
-    stand: (s) => (tall ? { y: .98, h: 4.9, az: .5 * s, el: .1, sx: 0, sy: .215 } : { y: .97, h: 2.35, az: .56 * s, el: .08, sx: .235 * -s, sy: 0 }),
-    lineup: () => (tall ? { y: .95, h: Math.max(4.6, 4.3 / (vw / vh)), az: 0, el: .06, sx: 0, sy: .06 } : { y: .92, h: Math.max(3.5, 6.5 / (vw / vh)), az: 0, el: .05, sx: 0, sy: -.01 }),
-  };
+  // ---- zones: each machine is drawn only inside its own section, in the room the text leaves ----
+  // vw, vh: size of the canvas. fh: height that is always visible, with the browser bars of a phone shown.
+  let vw = 1; let vh = 1; let fh = 1; let tall = false; let zones = []; let skins = [];
+  const BAR = 64;
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;top:0;width:0;height:100svh';
+  document.body.append(probe);
+  const $ = (q, el = document) => el.querySelector(q);
+  const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top + scrollY, bottom: r.bottom + scrollY }; };
+  const between = (v, a, b) => clamp((v - a) / (b - a), 0, 1);
+  const ease = (k) => k * k * (3 - 2 * k);
+  // Width of a machine on screen, in metres, once turned.
+  const girth = (cab, az) => (cab.userData.W * Math.cos(az) + .92 * Math.abs(Math.sin(az))) * 1.06;
+  const TALL = 2.1; // height of a machine with a little air
+
+  // Largest machine that fits a room of w by h pixels, as pixels per metre.
+  const fill = (cab, az, w, h) => Math.min(h / TALL, w / girth(cab, az));
+
   function dive(cab) {
-    const { glass, sw, sh } = cab.userData;
-    const p = cab.userData.body.localToWorld(glass.position.clone());
+    const { glass, sw, sh, body } = cab.userData;
+    cab.position.set(0, 0, 0); cab.rotation.y = 0; body.scale.set(1, 1, 1); cab.updateWorldMatrix(true, true);
+    const p = body.localToWorld(glass.position.clone());
     const n = new THREE.Vector3(0, 0, 1).applyQuaternion(glass.quaternion);
-    const h = tall ? sw * .86 / (vw / vh) : Math.min(sh, sw / (vw / vh)) * .95;
-    return { x: p.x, y: p.y, z: p.z, h, az: 0, el: Math.asin(n.y), sx: 0, sy: tall ? .16 : 0 };
+    const px = tall ? vw / (sw * .98) : Math.max(fh / sh, vw / sw) * 1.05;
+    return { x: 0, y: p.y, z: p.z, az: 0, el: Math.asin(n.y), px, cx: vw / 2, cy: tall ? BAR + sh * px / 2 : (fh + BAR) / 2 };
   }
+
   function layout() {
-    vw = innerWidth; vh = innerHeight; tall = vw / vh < 1 || vw <= 760;
+    vw = stage.clientWidth; vh = stage.clientHeight; fh = probe.offsetHeight; tall = vw / fh < 1 || vw <= 760;
     renderer.setPixelRatio(ratio); renderer.setSize(vw, vh, false);
     cam.aspect = vw / vh;
-    stops = [...document.querySelectorAll('[data-pose]')].map((el) => {
-      const r = el.getBoundingClientRect(); const mid = r.top + scrollY + r.height / 2 - vh / 2;
-      const game = el.closest('[data-game]'); const id = game?.dataset.game ?? 'master';
-      const s = game?.dataset.side === 'left' ? 1 : -1;
-      const kind = el.dataset.pose;
-      const home = { x: kind === 'lineup' ? 0 : HOME[id], z: 0 };
-      const pose = kind === 'dive' ? dive(cabs[id]) : { ...home, ...POSE[kind](s) };
-      if (kind === 'dive') pose.x = HOME[id];
-      const slack = Math.max(0, (r.height - vh) / 2) * (kind === 'dive' ? .95 : .55);
-      return { mid: Math.max(0, mid), slack, pose, kind, id, look: LOOK[kind === 'lineup' ? 'end' : game ? id : kind] };
-    });
-    stops[0].mid = 0; stops[0].slack = vh * .06;
-    const code = document.getElementById('code').getBoundingClientRect();
-    codeTop = code.top + scrollY; codeEnd = code.bottom + scrollY;
-  }
-
-  const cur = { x: 0, y: 1, z: 0, h: 2, az: 0, el: 0, sx: 0, sy: 0, light: 1 };
-  const bg = new THREE.Color(); const c2 = new THREE.Color();
-  const ease = (k) => k * k * (3 - 2 * k);
-  const header = document.querySelector('header');
-  let y = scrollY; let lastBar = ''; let atEnd = null;
-
-  function place() {
-    let i = 0;
-    while (i < stops.length - 2 && y > stops[i + 1].mid) i++;
-    const A = stops[i]; const B = stops[i + 1];
-    const a = A.mid + A.slack; const b = Math.max(a + 1, B.mid - B.slack);
-    let k = clamp((y - a) / (b - a), 0, 1);
-    if (calm) k = Math.round(k);
-    const e = ease(k);
-    // Colours change in the middle of the way, positions all along it.
-    const kc = smoothstep(k, .3, .7);
-    for (const p of ['x', 'y', 'z', 'az', 'el', 'sx', 'sy']) cur[p] = lerp(A.pose[p], B.pose[p], e);
-    cur.h = Math.exp(lerp(Math.log(A.pose.h), Math.log(B.pose.h), e));
-    // Between two machines, step back before moving on.
-    if (A.kind === 'dive' && B.kind !== 'dive') cur.h += Math.sin(e * Math.PI) * 1.1;
-    bg.set(A.look[0]).lerp(c2.set(B.look[0]), kc);
-    cur.light = lerp(A.look[2], B.look[2], kc);
-    const kd = B.kind === 'door' ? e : i ? 1 : 0;
-    rest.copy(tall ? restTall : restWide).lerp(restDoor, kd);
-    const bar = (kc < .5 ? A : B).look[1];
-    if (bar !== lastBar) root.style.setProperty('--bar', lastBar = bar);
-    const solid = cur.h < 1.1 && (A.kind === 'dive' || B.kind === 'dive');
-    header.classList.toggle('solid', solid);
+    const hero = $('.hero'); const why = $('.why'); const end = $('.end');
+    const H = box(hero); const h1 = box($('h1', hero)); const hc = box($('.copy', hero));
+    const Y = box(why); const wt = box($('h2', why)); const wc = box($('.copy', why));
+    const m = cabs.master; const door = { x: 0, y: .5, z: 0, az: -.12, el: .1 };
+    zones = [];
     if (tall) {
-      const inCode = scrollY > codeTop - 40 && scrollY < codeEnd - 40;
-      header.style.setProperty('--barbg', inCode ? '#fff0da' : document.body.style.backgroundColor);
-    } else if (solid) header.style.setProperty('--barbg', (A.kind === 'dive' ? A : B).look[0]);
-    document.body.style.backgroundColor = `#${bg.getHexString()}`;
-
-    // The four machines line up while the code section covers the stage.
-    const end = y > codeTop + 10;
-    if (end !== atEnd) {
-      atEnd = end;
-      const gap = tall ? 1.04 : 1.62;
-      data.games.forEach((g, n) => {
-        const c = cabs[g.id];
-        c.position.x = end ? (n - 1.5) * gap : HOME[g.id];
-        c.rotation.y = end ? (tall ? 0 : (1.5 - n) * -.16) : 0;
-      });
-      glow.visible = !end;
-      if (end) for (const g of data.games) cabs[g.id].userData.slides.load();
+      const a = h1.bottom - (h1.bottom - h1.top) * .04; const b = hc.top - 10;
+      const px = fill(m, .5, vw * .66, b - a);
+      const pose = { x: 0, y: .97, z: 0, az: -.5, el: .1, px, cx: vw * .66 };
+      zones.push({ kind: 'master', id: 'master', top: H.top, bottom: H.bottom, at: () => ({ ...pose, cy: (a + b) / 2 - scrollY }) });
+      // The foot of the machine stands on the title.
+      const dp = vw * .9 / girth(m, .12);
+      zones.push({ kind: 'master', id: 'master', door: true, top: Y.top, bottom: wt.top - 6, at: () => ({ ...door, px: dp, cx: vw / 2, cy: wt.top - 22 - .5 * dp - scrollY }) });
+    } else {
+      const words = document.createRange(); words.selectNodeContents($('h1 span', hero));
+      const x0 = Math.max(words.getBoundingClientRect().right, hc.right) + 12; const x1 = vw - 24;
+      const px = fill(m, .52, x1 - x0, fh - BAR - 10); const dp = fh / 1.12;
+      const l0 = (x0 + x1) / 2 - girth(m, .52) * px / 2; const l1 = wc.right + 32;
+      const from = fh * .06; const to = (Y.top + Y.bottom - fh) / 2;
+      zones.push({ kind: 'master', id: 'master', top: H.top, bottom: Y.bottom, at: () => {
+        const k = calm ? +(y > (from + to) / 2) : ease(between(y, from, to));
+        const p = Math.exp(lerp(Math.log(px), Math.log(dp), k)); const az = lerp(-.52, door.az, k);
+        return { x: 0, y: lerp(.97, door.y, k), z: 0, az, el: lerp(.07, .1, k), px: p, k,
+          cx: lerp(l0, l1, k) + girth(m, az) * p / 2, cy: lerp((fh + BAR) / 2, fh / 2, k) + Math.min(0, Y.bottom - scrollY - fh) };
+      } });
     }
-    const last = stops.at(-1);
-    if (end) { Object.assign(cur, last.pose); cur.light = 1; bg.set(last.look[0]); document.body.style.backgroundColor = last.look[0]; }
-
-    const aspect = vw / vh;
-    const wide = cur.h * aspect + 2.6;
-    for (const [id, c] of Object.entries(cabs)) {
-      const near = Math.abs(c.position.x - cur.x - (-cur.sx) * cur.h * aspect) < wide / 2 + .9;
-      c.visible = id === 'master' ? !end && near : near;
-      if (Math.abs(c.position.x - cur.x) < GAP * 1.2) c.userData.slides?.load();
+    for (const el of document.querySelectorAll('[data-game]')) {
+      const id = el.dataset.game; const cab = cabs[id]; const G = box(el); const copy = $('.copy', el); const C = box(copy);
+      const s = el.dataset.side === 'left' ? 1 : -1;
+      const inn = dive(cab); const wideAz = .9;
+      const room = s < 0 ? [C.right + 24, vw - 20] : [20, C.left - 24];
+      const px = tall ? fill(cab, .5, vw * .88, fh * .62) : fill(cab, .6, room[1] - room[0], fh - BAR - 16);
+      // The dive starts once the text has left.
+      const z0 = tall ? BAR : fh * .3; const z1 = z0 - fh * .7;
+      zones.push({ kind: 'game', id, top: G.top, bottom: G.bottom, at: () => {
+        const T = G.top - scrollY; const B = G.bottom - scrollY; const c = C.bottom - y;
+        const k = calm ? +(c < (z0 + z1) / 2) : ease(between(c, z0, z1));
+        const lift = Math.min(0, B - fh);
+        const turn = calm ? 0 : between(T, 0, fh);
+        const az = s * (tall ? .5 : lerp(.56, wideAz, turn));
+        const rest = tall
+          ? { cx: vw / 2, cy: Math.max((fh + BAR) / 2, C.bottom - scrollY + 20 + px * TALL / 2) }
+          : { cx: (room[0] + room[1]) / 2, cy: (fh + BAR) / 2 + Math.max(0, T) };
+        if (!tall) copy.style.opacity = between(c, fh * .1, fh * .3);
+        else copy.style.opacity = '';
+        return { x: 0, y: lerp(.98, inn.y, k), z: lerp(0, inn.z, k), az: lerp(az, 0, k), el: lerp(.09, inn.el, k),
+          px: Math.exp(lerp(Math.log(px), Math.log(inn.px), k)), cx: lerp(rest.cx, inn.cx, k), cy: lerp(rest.cy, inn.cy, k) + lift };
+      } });
     }
+    const E = box(end); const ha = box($('.huge', end)).bottom; const hb = box($('.copy', end)).top - 14;
+    const step = tall ? 1.04 : 1.5;
+    const lp = Math.min((hb - ha) / TALL, (vw - 24) / (3 * step + 1.6));
+    zones.push({ kind: 'end', id: 'end', step, top: E.top, bottom: E.bottom, at: () => ({ x: 0, y: .97, z: 0, az: 0, el: .05, px: lp, cx: vw / 2, cy: (ha + hb) / 2 - scrollY }) });
+    skins = [[H, LOOK.hero], [Y, LOOK.door], ...zones.filter((z) => z.kind === 'game').map((z) => [z, LOOK[z.id]]), [box($('#code')), LOOK.code], [E, LOOK.end]];
   }
 
-  function aim(t) {
-    const px = calm ? 0 : pointerSoft.x; const py = calm ? 0 : pointerSoft.y;
-    const free = clamp((cur.h - .6) / 1.2, 0, 1);
-    const az = cur.az + px * .07 * free; const el = clamp(cur.el - py * .03 * free, .02, 1.2);
-    const d = cur.h / 2 / Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
-    cam.position.set(cur.x + Math.sin(az) * Math.cos(el) * d, cur.y + Math.sin(el) * d, cur.z + Math.cos(az) * Math.cos(el) * d);
-    cam.lookAt(cur.x, cur.y, cur.z);
-    cam.setViewOffset(vw, vh, -cur.sx * vw, cur.sy * vh, vw, vh);
-    key.position.set(cur.x - 2.4, 4.6, 3.6); key.target.position.set(cur.x, .5, 0);
-    key.intensity = 2.6 * cur.light; scene.environmentIntensity = .62 * cur.light;
+  const header = $('header');
+  let y = scrollY; let skin = null;
+
+  function look() {
+    const at = scrollY + BAR / 2;
+    const now = (skins.find(([r]) => at < r.bottom) ?? skins.at(-1))[1];
+    if (now === skin) return;
+    skin = now;
+    root.style.setProperty('--bar', now[1]); header.style.setProperty('--barbg', now[0]);
+  }
+
+  // Set the scene and the camera for one zone.
+  function dress(zone) {
+    const v = zone.view;
+    for (const [id, c] of Object.entries(cabs)) {
+      c.visible = zone.kind === 'end' ? id !== 'master' : id === zone.id;
+      const n = data.games.findIndex((g) => g.id === id);
+      c.position.x = zone.kind === 'end' && n >= 0 ? (n - 1.5) * zone.step : 0;
+      c.rotation.y = zone.kind === 'end' && !tall ? (1.5 - n) * -.16 : 0;
+    }
+    coin.visible = zone.kind === 'master' && zone.coin;
+    glow.visible = zone.kind === 'game';
+    const light = LOOK[zone.id === 'master' ? 'hero' : zone.id][2];
+    const free = calm ? 0 : clamp((v.h - .6) / 1.2, 0, 1);
+    const az = v.az + pointerSoft.x * .07 * free; const el = clamp(v.el - pointerSoft.y * .03 * free, .02, 1.2);
+    const d = v.h / 2 / Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
+    cam.position.set(v.x + Math.sin(az) * Math.cos(el) * d, v.y + Math.sin(el) * d, v.z + Math.cos(az) * Math.cos(el) * d);
+    cam.lookAt(v.x, v.y, v.z);
+    cam.setViewOffset(vw, vh, vw / 2 - v.cx, vh / 2 - v.cy, vw, vh);
+    cam.updateMatrixWorld();
+    key.position.set(-2.4, 4.6, 3.6); key.target.position.set(0, .5, 0);
+    key.intensity = 2.6 * light; scene.environmentIntensity = .62 * light;
   }
 
   // ---- entrance: the machine drops in ----
@@ -415,21 +424,33 @@ export async function start(data) {
     const dt = Math.min(.05, (now - prev) / 1000); const raw = now - prev; prev = now; t += dt;
     const goal = scrollY;
     y = calm || Math.abs(goal - y) > vh * 6 ? goal : lerp(y, goal, 1 - Math.exp(-dt * 9));
-    // Under the code section nothing shows, so nothing is drawn.
-    const covered = goal > codeTop && goal + vh < codeEnd;
-    if (covered) { y = goal; place(); return; }
     pointerSoft.lerp(pointer, 1 - Math.exp(-dt * 4));
-    entrance(dt); place(); aim(t);
-    const master = cabs.master.visible;
-    if (master) drawTube(t);
-    moveCoin(t, dt, master && landed && cur.h < 4.5 && stops[2].mid - y > vh * .4);
-    for (const c of Object.values(cabs)) {
-      if (!c.visible) continue;
-      c.userData.slides?.tick(dt, calm);
-      c.userData.glass.material.uniforms.crt.value = clamp((cur.h - .45) / .8, .12, 1);
-      if (!calm) c.userData.sticks.forEach((s, n) => { s.rotation.x = Math.sin(t * 2.3 + n * 2 + c.id) * .14; s.rotation.z = Math.sin(t * 1.7 + n + c.id) * .18; });
+    entrance(dt); look();
+    renderer.setScissor(0, 0, vw, vh); renderer.clear();
+    for (const zone of zones) {
+      zone.a = Math.max(0, zone.top - scrollY); zone.b = Math.min(vh, zone.bottom - scrollY);
+      const games = zone.kind === 'end' ? data.games.map((g) => cabs[g.id]) : [cabs[zone.id]];
+      if (zone.a < vh * 2 && zone.b > -vh) games.forEach((c) => c.userData.slides?.load());
+      zone.view = null;
+      if (zone.b - zone.a < 1) continue;
+      const v = zone.view = zone.at(); v.h = vh / v.px;
+      if (zone.kind === 'master') {
+        drawTube(t);
+        const kd = zone.door ? 1 : v.k ?? 0;
+        rest.copy(tall ? restTall : restWide).lerp(restDoor, kd);
+        zone.coin = landed && (!zone.door || zones[0].b < fh * .4);
+        if (zone.coin) moveCoin(t, dt);
+        zone.coin &&= coin.visible;
+      }
+      dress(zone);
+      for (const c of games) {
+        c.userData.slides?.tick(dt, calm);
+        c.userData.glass.material.uniforms.crt.value = clamp((v.h - .45) / .8, .12, 1);
+        if (!calm) c.userData.sticks.forEach((s, n) => { s.rotation.x = Math.sin(t * 2.3 + n * 2 + c.id) * .14; s.rotation.z = Math.sin(t * 1.7 + n + c.id) * .18; });
+      }
+      renderer.setScissor(0, vh - zone.b, vw, zone.b - zone.a);
+      renderer.render(scene, cam);
     }
-    renderer.render(scene, cam);
     // Slow machine: lower the resolution, then drop the shadows.
     if (raw < 200 && t > 2) { frames++; if (raw > 26) slow++; }
     if (frames === 90) {
@@ -443,9 +464,9 @@ export async function start(data) {
   root.classList.add('gl');
   layout();
   coin.position.copy(tall ? restTall : restWide);
-  let w0 = innerWidth;
-  addEventListener('resize', () => { if (innerWidth !== w0 || !tall) { w0 = innerWidth; layout(); atEnd = null; } });
-  addEventListener('load', layout);
+  // Phones resize the window when their bars slide away. The canvas keeps its size, so nothing stretches.
+  new ResizeObserver(layout).observe(stage);
+  new ResizeObserver(layout).observe($('main'));
   document.fonts.ready.then(layout);
   renderer.compile(scene, cam);
   renderer.setAnimationLoop(frame);
