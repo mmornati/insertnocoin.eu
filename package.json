@@ -1,0 +1,23 @@
+{
+  "name": "insertnocoin.eu",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Showcase site of insertnocoin.eu: four free browser games, in French and English.",
+  "scripts": {
+    "pages": "node scripts/pages.mjs",
+    "dev": "npm run pages && vite",
+    "build": "npm run pages && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "vite": "^8.4.6"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
