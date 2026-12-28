@@ -25,7 +25,8 @@ npm run build    # static files in dist/
 - **The cabinets are code.** `src/cabinet.js` builds each machine from a side profile, with three.js. There is no 3D model to download.
 - **Scrolling moves the camera.** Each section carries a `data-pose`; `src/world.js` turns it into a camera stop.
 - **It adapts.** Reduced motion removes the travelling and idle movements. On slow machines, resolution drops first, then shadows.
-- **No cookie, no tracking, no third party.** Fonts and images are served from here.
+- **No cookie, no third party.** Fonts and images are served from here.
+- **Page views are counted, people are not followed.** `public/hit.js` sends the page, the previous page, the language, the window width and the time spent to the author's own server. No cookie, no storage, no identifier, and nothing under Do Not Track or Global Privacy Control.
 
 ## Edit it
 
