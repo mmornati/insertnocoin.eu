@@ -129,7 +129,8 @@ ${games.map((g) => `        <li><a class="slot" href="${g.url}"><span>${t.games[
     games: games.map((g) => ({ id: g.id, url: g.url, shots: g.shots[lang] })),
   })}</script>
 <script type="module" src="/src/main.js"></script>
-</body>
+${preview ? '' : `<script src="${root}hit.js" defer></script>
+`}</body>
 </html>
 `;
 };
